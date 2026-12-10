@@ -11,7 +11,6 @@ struct pointer_dev {
 	struct wl_listener destroy;
 };
 
-/* Cancel an active pointer grab and restore the default cursor. */
 void cancel_grab(void) {
 	if (cursor_mode != CUR_NORMAL)
 		wlr_cursor_set_xcursor(cursor, cursor_mgr, "default");
@@ -39,14 +38,12 @@ static void start_grab(struct client *c, enum cursor_mode mode) {
 	}
 }
 
-/* Send a close request to the currently focused client. */
 void killclient(const Arg *arg) {
 	(void)arg;
 	if (focused)
 		wlr_xdg_toplevel_send_close(focused->xdg->toplevel);
 }
 
-/* Terminate the Wayland display event loop. */
 void quit(const Arg *arg) {
 	(void)arg;
 	wl_display_terminate(dpy);
@@ -60,6 +57,61 @@ void move_mouse(const Arg *arg) {
 void resize_mouse(const Arg *arg) {
 	(void)arg;
 	start_grab(focused, CUR_RESIZE);
+}
+
+static struct bind *bind_find_key(uint32_t mods, xkb_keysym_t sym) {
+	struct bind *b;
+
+	wl_list_for_each(b, &binds, link) {
+		if (b->is_button || b->mods != mods)
+			continue;
+		if (xkb_keysym_to_lower(b->sym) == xkb_keysym_to_lower(sym))
+			return b;
+	}
+	return NULL;
+}
+
+static struct bind *bind_find_button(uint32_t mods, uint32_t button) {
+	struct bind *b;
+
+	wl_list_for_each(b, &binds, link) {
+		if (!b->is_button || b->mods != mods || b->button != button)
+			continue;
+		return b;
+	}
+	return NULL;
+}
+
+static void bind_exec(struct bind *b, uint32_t button) {
+	switch (b->action) {
+	case ACT_SPAWN: {
+		char *const argv[] = { "/bin/sh", "-c", b->arg, NULL };
+		spawn(&(Arg){.v = argv});
+		break;
+	}
+	case ACT_KILL:
+		killclient(&(Arg){0});
+		break;
+	case ACT_QUIT:
+		quit(&(Arg){0});
+		break;
+	case ACT_MOVE:
+		if (!button) {
+			wlr_log(WLR_ERROR, "bind: move requires button");
+			break;
+		}
+		grab_button = button;
+		move_mouse(&(Arg){0});
+		break;
+	case ACT_RESIZE:
+		if (!button) {
+			wlr_log(WLR_ERROR, "bind: resize requires button");
+			break;
+		}
+		grab_button = button;
+		resize_mouse(&(Arg){0});
+		break;
+	}
 }
 
 static void pointer_destroy(struct wl_listener *l, void *data) {
@@ -82,6 +134,7 @@ void input_new(struct wl_listener *l, void *data) {
 		wlr_keyboard_group_add_keyboard(kb_group, kb);
 	} else if (dev->type == WLR_INPUT_DEVICE_POINTER) {
 		struct pointer_dev *pdev = ecalloc(1, sizeof(*pdev));
+
 		if (wlr_input_device_is_libinput(dev)) {
 			struct libinput_device *libinput_dev =
 				wlr_libinput_get_device_handle(dev);
@@ -105,31 +158,6 @@ void input_new(struct wl_listener *l, void *data) {
 	wlr_seat_set_capabilities(seat, caps);
 }
 
-/* Match environment-configured key bindings against the active modifiers. */
-static bool keybind(uint32_t mods, xkb_keysym_t sym) {
-	if (mods != cfg.modkey)
-		return false;
-
-	sym = xkb_keysym_to_lower(sym);
-	if (cfg.terminal_key != XKB_KEY_NoSymbol &&
-		sym == xkb_keysym_to_lower(cfg.terminal_key)) {
-		char *const argv[] = {(char *)cfg.terminal, NULL};
-		spawn(&(Arg){.v = argv});
-		return true;
-	}
-	if (cfg.kill_key != XKB_KEY_NoSymbol &&
-		sym == xkb_keysym_to_lower(cfg.kill_key)) {
-		killclient(&(Arg){0});
-		return true;
-	}
-	if (cfg.quit_key != XKB_KEY_NoSymbol &&
-		sym == xkb_keysym_to_lower(cfg.quit_key)) {
-		quit(&(Arg){0});
-		return true;
-	}
-	return false;
-}
-
 void keyboard_key(struct wl_listener *l, void *data) {
 	struct wlr_keyboard_key_event *ev = data;
 	struct wlr_keyboard *kb = &kb_group->keyboard;
@@ -142,16 +170,25 @@ void keyboard_key(struct wl_listener *l, void *data) {
 
 	if (ev->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		nsyms = xkb_state_key_get_syms(kb->xkb_state, keycode, &syms);
-		for (int i = 0; i < nsyms && !handled; i++)
-			handled = keybind(mods, syms[i]);
-
+		for (int i = 0; i < nsyms && !handled; i++) {
+			struct bind *b = bind_find_key(mods, syms[i]);
+			if (b) {
+				bind_exec(b, 0);
+				handled = true;
+			}
+		}
 		if (!handled) {
 			xkb_level_index_t level =
 				xkb_state_key_get_level(kb->xkb_state, keycode, 0);
 			nsyms = xkb_keymap_key_get_syms_by_level(kb->keymap,
 				keycode, 0, level, &syms);
-			for (int i = 0; i < nsyms && !handled; i++)
-				handled = keybind(mods, syms[i]);
+			for (int i = 0; i < nsyms && !handled; i++) {
+				struct bind *b = bind_find_key(mods, syms[i]);
+				if (b) {
+					bind_exec(b, 0);
+					handled = true;
+				}
+			}
 		}
 	}
 
@@ -223,8 +260,7 @@ static void pointer_motion(uint32_t time) {
 void pointer_motion_relative(struct wl_listener *l, void *data) {
 	struct wlr_pointer_motion_event *ev = data;
 	(void)l;
-	wlr_cursor_move(cursor, &ev->pointer->base,
-		ev->delta_x, ev->delta_y);
+	wlr_cursor_move(cursor, &ev->pointer->base, ev->delta_x, ev->delta_y);
 	pointer_motion(ev->time_msec);
 }
 
@@ -239,29 +275,21 @@ static bool handle_press(struct wlr_pointer_button_event *ev) {
 	double sx, sy;
 	struct wlr_surface *surf;
 	struct client *c = client_at(cursor->x, cursor->y, &surf, &sx, &sy);
-	struct wlr_keyboard *kb;
-	uint32_t mods;
+	struct wlr_keyboard *kb = wlr_seat_get_keyboard(seat);
+	uint32_t mods = kb ? CLEANMASK(wlr_keyboard_get_modifiers(kb)) : 0;
+	struct bind *b = bind_find_button(mods, ev->button);
 
-	if (!c)
+	if (!b)
 		return false;
 
-	focus(c, true);
-	kb = wlr_seat_get_keyboard(seat);
-	mods = kb ? CLEANMASK(wlr_keyboard_get_modifiers(kb)) : 0;
-	if (mods != cfg.modkey)
+	if (c)
+		focus(c, true);
+
+	if ((b->action == ACT_MOVE || b->action == ACT_RESIZE) && !c)
 		return false;
 
-	if (ev->button == cfg.move_button) {
-		grab_button = ev->button;
-		move_mouse(&(Arg){0});
-		return true;
-	}
-	if (ev->button == cfg.resize_button) {
-		grab_button = ev->button;
-		resize_mouse(&(Arg){0});
-		return true;
-	}
-	return false;
+	bind_exec(b, ev->button);
+	return true;
 }
 
 void pointer_button(struct wl_listener *l, void *data) {
@@ -276,8 +304,7 @@ void pointer_button(struct wl_listener *l, void *data) {
 		return;
 	}
 
-	wlr_seat_pointer_notify_button(seat, ev->time_msec,
-		ev->button, ev->state);
+	wlr_seat_pointer_notify_button(seat, ev->time_msec, ev->button, ev->state);
 }
 
 void pointer_axis(struct wl_listener *l, void *data) {
@@ -300,8 +327,7 @@ void pointer_request_cursor(struct wl_listener *l, void *data) {
 	if (cursor_mode != CUR_NORMAL)
 		return;
 	if (ev->seat_client == seat->pointer_state.focused_client)
-		wlr_cursor_set_surface(cursor, ev->surface,
-			ev->hotspot_x, ev->hotspot_y);
+		wlr_cursor_set_surface(cursor, ev->surface, ev->hotspot_x, ev->hotspot_y);
 }
 
 void seat_request_set_selection(struct wl_listener *l, void *data) {
