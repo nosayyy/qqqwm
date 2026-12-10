@@ -1,5 +1,4 @@
 #include "common.h"
-#include <wlr/interfaces/wlr_buffer.h>
 
 #define FMT_XRGB8888 0x34325258
 #define WALL_MAX 8192
@@ -7,11 +6,6 @@
 static struct wlr_output *output;
 static struct wlr_scene_output *scene_output;
 static struct wlr_scene_buffer *bg_node;
-
-struct wall_buffer {
-	struct wlr_buffer base;
-	uint32_t *px;
-};
 
 static void wall_destroy(struct wlr_buffer *b) {
 	struct wall_buffer *wb = wl_container_of(b, wb, base);
