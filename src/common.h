@@ -44,6 +44,8 @@
 
 enum cursor_mode { CUR_NORMAL, CUR_MOVE, CUR_RESIZE };
 
+enum bind_action { ACT_SPAWN, ACT_KILL, ACT_QUIT, ACT_MOVE, ACT_RESIZE };
+
 typedef union {
 	int i;
 	uint32_t ui;
@@ -61,6 +63,16 @@ struct client {
 	struct wl_listener map, unmap, commit, destroy;
 };
 
+struct bind {
+	uint32_t mods;
+	int is_button;
+	uint32_t button;
+	xkb_keysym_t sym;
+	enum bind_action action;
+	char *arg;
+	struct wl_list link;
+};
+
 struct config {
 	int def_w;
 	int def_h;
@@ -76,13 +88,6 @@ struct config {
 	const char *xkb_layout;
 	const char *xkb_variant;
 	const char *xkb_options;
-	const char *terminal;
-	uint32_t modkey;
-	xkb_keysym_t terminal_key;
-	xkb_keysym_t kill_key;
-	xkb_keysym_t quit_key;
-	uint32_t move_button;
-	uint32_t resize_button;
 };
 
 extern struct wl_display *dpy;
@@ -98,29 +103,25 @@ extern struct wlr_cursor *cursor;
 extern struct wlr_xcursor_manager *cursor_mgr;
 extern struct wlr_keyboard_group *kb_group;
 extern struct wl_list clients;
+extern struct wl_list binds;
 extern struct client *focused;
 extern struct client *grab;
 extern struct config cfg;
 
-// config
 void config_load(void);
 
-// utils
 void die(const char *fmt, ...);
 void *ecalloc(size_t n, size_t s);
 void spawn(const Arg *arg);
 
-// client
 struct client *top_client(void);
 void client_move_resize(struct client *c, int x, int y, int w, int h);
 struct client *client_at(double lx, double ly, struct wlr_surface **psurf, double *sx, double *sy);
 void focus(struct client *c, int lift);
 void xdg_new_toplevel(struct wl_listener *l, void *data);
 
-// output
 void output_new(struct wl_listener *l, void *data);
 
-// input
 void input_new(struct wl_listener *l, void *data);
 void keyboard_key(struct wl_listener *l, void *data);
 void keyboard_modifiers(struct wl_listener *l, void *data);
