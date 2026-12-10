@@ -19,6 +19,8 @@
 
 #include <wlr/backend.h>
 #include <wlr/backend/libinput.h>
+#include <wlr/interfaces/wlr_buffer.h>
+#include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_drm.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_scene.h>
@@ -87,6 +89,23 @@ struct config {
 	const char *xkb_layout;
 	const char *xkb_variant;
 	const char *xkb_options;
+};
+
+struct pointer_dev {
+	struct wlr_input_device *dev;
+	struct wl_listener destroy;
+};
+
+struct wall_buffer {
+	struct wlr_buffer base;
+	uint32_t *px;
+};
+
+struct popup {
+	struct wlr_xdg_popup *popup;
+	struct wl_listener reposition;
+	struct wl_listener destroy;
+	struct wl_listener commit;
 };
 
 extern struct wl_display *dpy;
