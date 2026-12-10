@@ -171,17 +171,30 @@ void xdg_new_toplevel(struct wl_listener *l, void *data) {
 	wl_signal_add(&tl->base->events.destroy, &c->destroy);
 }
 
-static void popup_unconstrain(struct wl_listener *l, void *data) {
-	struct popup *p = wl_container_of(l, p, unconstrain);
-	(void)data;
+static void popup_unconstrain(struct popup *p) {
+	if (!p->popup->base->initialized)
+		return;
 	wlr_xdg_popup_unconstrain_from_box(p->popup, &mon_box);
+}
+
+static void popup_reposition(struct wl_listener *l, void *data) {
+	struct popup *p = wl_container_of(l, p, reposition);
+	(void)data;
+	popup_unconstrain(p);
+}
+
+static void popup_commit(struct wl_listener *l, void *data) {
+	struct popup *p = wl_container_of(l, p, commit);
+	(void)data;
+	popup_unconstrain(p);
 }
 
 static void popup_destroy(struct wl_listener *l, void *data) {
 	struct popup *p = wl_container_of(l, p, destroy);
 	(void)data;
-	wl_list_remove(&p->unconstrain.link);
+	wl_list_remove(&p->reposition.link);
 	wl_list_remove(&p->destroy.link);
+	wl_list_remove(&p->commit.link);
 	free(p);
 }
 
@@ -221,8 +234,15 @@ void xdg_new_popup(struct wl_listener *l, void *data) {
 
 	p = ecalloc(1, sizeof(*p));
 	p->popup = popup;
-	p->unconstrain.notify = popup_unconstrain;
-	wl_signal_add(&popup->events.unconstrain, &p->unconstrain);
+
+	p->reposition.notify = popup_reposition;
+	wl_signal_add(&popup->events.reposition, &p->reposition);
+
 	p->destroy.notify = popup_destroy;
 	wl_signal_add(&popup->events.destroy, &p->destroy);
+
+	p->commit.notify = popup_commit;
+	wl_signal_add(&popup->base->surface->events.commit, &p->commit);
+
+	popup_unconstrain(p);
 }
