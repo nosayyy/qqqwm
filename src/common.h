@@ -43,7 +43,6 @@
 #include "xdg-shell-protocol.h"
 
 enum cursor_mode { CUR_NORMAL, CUR_MOVE, CUR_RESIZE };
-
 enum bind_action { ACT_SPAWN, ACT_KILL, ACT_QUIT, ACT_MOVE, ACT_RESIZE };
 
 typedef union {
@@ -119,6 +118,7 @@ void client_move_resize(struct client *c, int x, int y, int w, int h);
 struct client *client_at(double lx, double ly, struct wlr_surface **psurf, double *sx, double *sy);
 void focus(struct client *c, int lift);
 void xdg_new_toplevel(struct wl_listener *l, void *data);
+void xdg_new_popup(struct wl_listener *l, void *data);
 
 void output_new(struct wl_listener *l, void *data);
 
