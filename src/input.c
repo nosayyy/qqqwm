@@ -6,11 +6,6 @@ static struct wlr_box grab_geom;
 static uint32_t grab_button;
 static bool consumed[KEY_CNT];
 
-struct pointer_dev {
-	struct wlr_input_device *dev;
-	struct wl_listener destroy;
-};
-
 void cancel_grab(void) {
 	if (cursor_mode != CUR_NORMAL)
 		wlr_cursor_set_xcursor(cursor, cursor_mgr, "default");
