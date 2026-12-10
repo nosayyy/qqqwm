@@ -171,12 +171,6 @@ void xdg_new_toplevel(struct wl_listener *l, void *data) {
 	wl_signal_add(&tl->base->events.destroy, &c->destroy);
 }
 
-struct popup {
-	struct wlr_xdg_popup *popup;
-	struct wl_listener unconstrain;
-	struct wl_listener destroy;
-};
-
 static void popup_unconstrain(struct wl_listener *l, void *data) {
 	struct popup *p = wl_container_of(l, p, unconstrain);
 	(void)data;
