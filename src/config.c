@@ -40,7 +40,8 @@ static char *trim(char *s) {
 	while (*s == ' ' || *s == '\t')
 		s++;
 	e = s + strlen(s);
-	while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\n' || e[-1] == '\r'))
+	while (e > s && (e[-1] == ' ' || e[-1] == '\t' ||
+	                 e[-1] == '\n' || e[-1] == '\r'))
 		e--;
 	*e = '\0';
 	return s;
@@ -193,4 +194,79 @@ static void apply_kv(const char *k, const char *v) {
 	else if (!strcmp(k, "xkb_model"))     cfg.xkb_model    = strdup(v);
 	else if (!strcmp(k, "xkb_layout"))    cfg.xkb_layout   = strdup(v);
 	else if (!strcmp(k, "xkb_variant"))   cfg.xkb_variant  = strdup(v);
-	else if (!strcmp(k, "xkb_options
+	else if (!strcmp(k, "xkb_options"))   cfg.xkb_options  = strdup(v);
+	else wlr_log(WLR_ERROR, "config: unknown key '%s'", k);
+}
+
+static char *config_path(void) {
+	static char path[4096];
+	const char *xdg = getenv("XDG_CONFIG_HOME");
+	const char *home = getenv("HOME");
+	int n;
+
+	if (xdg && *xdg)
+		n = snprintf(path, sizeof(path), "%s/qqqwm/config", xdg);
+	else if (home && *home)
+		n = snprintf(path, sizeof(path), "%s/.config/qqqwm/config", home);
+	else
+		return NULL;
+	if (n < 0 || (size_t)n >= sizeof(path))
+		return NULL;
+	return path;
+}
+
+void config_load(void) {
+	char line[1024];
+	FILE *f;
+	char *path;
+
+	config_defaults();
+	wl_list_init(&binds);
+
+	path = config_path();
+	if (!path) {
+		wlr_log(WLR_INFO, "config: cannot determine path, using defaults");
+	} else {
+		f = fopen(path, "r");
+		if (!f) {
+			wlr_log(WLR_INFO, "config: %s not found, using defaults", path);
+		} else {
+			while (fgets(line, sizeof(line), f)) {
+				char *s = line, *eq, *k, *v, *hash;
+
+				hash = strchr(s, '#');
+				if (hash)
+					*hash = '\0';
+
+				s = trim(s);
+				if (!*s)
+					continue;
+
+				eq = strchr(s, '=');
+				if (!eq) {
+					wlr_log(WLR_ERROR, "config: missing '=' in line: %s", s);
+					continue;
+				}
+				*eq = '\0';
+				k = trim(s);
+				v = trim(eq + 1);
+				if (!*k)
+					continue;
+
+				if (!strcmp(k, "bind"))
+					parse_bind(v);
+				else
+					apply_kv(k, v);
+			}
+			fclose(f);
+		}
+	}
+
+	if (wl_list_empty(&binds)) {
+		parse_bind("logo+Return spawn foot");
+		parse_bind("logo+q kill");
+		parse_bind("logo+e quit");
+		parse_bind("logo+left move");
+		parse_bind("logo+right resize");
+	}
+}
