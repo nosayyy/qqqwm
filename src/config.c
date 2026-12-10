@@ -1,82 +1,196 @@
 #include "common.h"
 
-static int env_int(const char *name, int fallback, int lo, int hi) {
-	const char *value = getenv(name);
-	char *end;
-	long number;
-
-	if (!value || !*value)
-		return fallback;
-
-	errno = 0;
-	number = strtol(value, &end, 10);
-	if (errno || *end || number < lo || number > hi)
-		return fallback;
-	return (int)number;
-}
-
-static const char *env_str(const char *name, const char *fallback) {
-	const char *value = getenv(name);
-	return value && *value ? value : fallback;
-}
-
-static uint32_t env_mod(const char *name) {
-	const char *value = getenv(name);
-
-	if (!value || !strcmp(value, "alt"))
-		return WLR_MODIFIER_ALT;
-	if (!strcmp(value, "logo") || !strcmp(value, "super"))
-		return WLR_MODIFIER_LOGO;
-	if (!strcmp(value, "shift"))
-		return WLR_MODIFIER_SHIFT;
-	if (!strcmp(value, "ctrl") || !strcmp(value, "control"))
-		return WLR_MODIFIER_CTRL;
-	return WLR_MODIFIER_ALT;
-}
-
-static uint32_t env_button(const char *name, uint32_t fallback) {
-	switch (env_int(name, 0, 1, 0x2ff)) {
-	case 0: return fallback;
-	case 1: return BTN_LEFT;
-	case 2: return BTN_MIDDLE;
-	case 3: return BTN_RIGHT;
-	default: return (uint32_t)env_int(name, 0, 1, 0x2ff);	
-	}
-}
-
-static xkb_keysym_t env_keysym(const char *name, xkb_keysym_t fallback) {
-	const char *value = getenv(name);
-	xkb_keysym_t sym;
-
-	if (!value || !*value)
-		return fallback;
-	sym = xkb_keysym_from_name(value, XKB_KEYSYM_NO_FLAGS);
-	return sym == XKB_KEY_NoSymbol ? fallback : sym;
-}
-
 struct config cfg;
+struct wl_list binds;
 
-/* Load defaults first, then replace them with valid environment values. */
-void config_load(void) {
-	cfg.def_w         = env_int("QQQWM_DEF_W", 800, 100, 10000);
-	cfg.def_h         = env_int("QQQWM_DEF_H", 600, 80, 10000);
-	cfg.min_w         = env_int("QQQWM_MIN_W", 100, 1, 10000);
-	cfg.min_h         = env_int("QQQWM_MIN_H", 80, 1, 10000);
-	cfg.repeat_rate   = env_int("QQQWM_REPEAT_RATE", 25, 0, 1000);
-	cfg.repeat_delay  = env_int("QQQWM_REPEAT_DELAY", 600, 0, 10000);
-	cfg.cursor_size   = env_int("QQQWM_CURSOR_SIZE", 24, 1, 512);
-	cfg.cursor_theme  = env_str("QQQWM_CURSOR_THEME", NULL);
-	cfg.wallpaper     = env_str("QQQWM_WALLPAPER", ".config/wall.ff");
-	cfg.xkb_rules     = env_str("QQQWM_XKB_RULES", NULL);
-	cfg.xkb_model     = env_str("QQQWM_XKB_MODEL", NULL);
-	cfg.xkb_layout    = env_str("QQQWM_XKB_LAYOUT", "us,ru");
-	cfg.xkb_variant   = env_str("QQQWM_XKB_VARIANT", NULL);
-	cfg.xkb_options   = env_str("QQQWM_XKB_OPTIONS", "grp:alt_shift_toggle");
-	cfg.terminal      = env_str("QQQWM_TERMINAL", "foot");
-	cfg.modkey        = env_mod("QQQWM_MODKEY");
-	cfg.terminal_key  = env_keysym("QQQWM_KEY_TERMINAL", XKB_KEY_Return);
-	cfg.kill_key      = env_keysym("QQQWM_KEY_KILL", XKB_KEY_q);
-	cfg.quit_key      = env_keysym("QQQWM_KEY_QUIT", XKB_KEY_e);
-	cfg.move_button   = env_button("QQQWM_BUTTON_MOVE", BTN_LEFT);
-	cfg.resize_button = env_button("QQQWM_BUTTON_RESIZE", BTN_RIGHT);
+static int parse_int(const char *s, int fallback, int lo, int hi) {
+	char *end;
+	long n;
+
+	if (!s || !*s)
+		return fallback;
+	errno = 0;
+	n = strtol(s, &end, 10);
+	while (*end == ' ' || *end == '\t')
+		end++;
+	if (errno || *end || n < lo || n > hi)
+		return fallback;
+	return (int)n;
 }
+
+static uint32_t parse_mod_name(const char *s) {
+	if (!strcmp(s, "alt")) return WLR_MODIFIER_ALT;
+	if (!strcmp(s, "logo") || !strcmp(s, "super")) return WLR_MODIFIER_LOGO;
+	if (!strcmp(s, "shift")) return WLR_MODIFIER_SHIFT;
+	if (!strcmp(s, "ctrl") || !strcmp(s, "control")) return WLR_MODIFIER_CTRL;
+	return 0;
+}
+
+static int is_all_digits(const char *s) {
+	if (!*s) return 0;
+	for (; *s; s++)
+		if (*s < '0' || *s > '9')
+			return 0;
+	return 1;
+}
+
+static char *trim(char *s) {
+	char *e;
+
+	while (*s == ' ' || *s == '\t')
+		s++;
+	e = s + strlen(s);
+	while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\n' || e[-1] == '\r'))
+		e--;
+	*e = '\0';
+	return s;
+}
+
+static void config_defaults(void) {
+	cfg.def_w        = 800;
+	cfg.def_h        = 600;
+	cfg.min_w        = 100;
+	cfg.min_h        = 80;
+	cfg.repeat_rate  = 25;
+	cfg.repeat_delay = 600;
+	cfg.cursor_size  = 24;
+	cfg.cursor_theme = NULL;
+	cfg.wallpaper    = ".config/wall.ff";
+	cfg.xkb_rules    = NULL;
+	cfg.xkb_model    = NULL;
+	cfg.xkb_layout   = "us,ru";
+	cfg.xkb_variant  = NULL;
+	cfg.xkb_options  = "grp:alt_shift_toggle";
+}
+
+static void bind_add(uint32_t mods, int is_button, uint32_t button,
+                     xkb_keysym_t sym, enum bind_action action, const char *arg) {
+	struct bind *b = ecalloc(1, sizeof(*b));
+
+	b->mods = mods;
+	b->is_button = is_button;
+	b->button = button;
+	b->sym = sym;
+	b->action = action;
+	b->arg = arg ? strdup(arg) : NULL;
+	wl_list_insert(binds.prev, &b->link);
+}
+
+static void parse_bind(const char *value) {
+	char buf[1024];
+	char tokbuf[256];
+	char *parts[16];
+	int nparts = 0;
+	char *tok, *save = NULL, *psave = NULL, *q;
+	uint32_t mods = 0;
+	int is_button = 0;
+	uint32_t button = 0;
+	xkb_keysym_t sym = XKB_KEY_NoSymbol;
+	enum bind_action action;
+	const char *arg = NULL;
+	const char *key;
+
+	snprintf(buf, sizeof(buf), "%s", value);
+
+	tok = strtok_r(buf, " \t", &save);
+	if (!tok) {
+		wlr_log(WLR_ERROR, "bind: empty");
+		return;
+	}
+
+	snprintf(tokbuf, sizeof(tokbuf), "%s", tok);
+	for (q = strtok_r(tokbuf, "+", &psave); q && nparts < 16;
+	     q = strtok_r(NULL, "+", &psave))
+		parts[nparts++] = q;
+	if (nparts == 0) {
+		wlr_log(WLR_ERROR, "bind: missing key");
+		return;
+	}
+
+	for (int i = 0; i < nparts - 1; i++) {
+		uint32_t m = parse_mod_name(parts[i]);
+		if (!m) {
+			wlr_log(WLR_ERROR, "bind: unknown modifier '%s'", parts[i]);
+			return;
+		}
+		mods |= m;
+	}
+
+	key = parts[nparts - 1];
+	if (!strcmp(key, "left")) {
+		is_button = 1;
+		button = BTN_LEFT;
+	} else if (!strcmp(key, "middle")) {
+		is_button = 1;
+		button = BTN_MIDDLE;
+	} else if (!strcmp(key, "right")) {
+		is_button = 1;
+		button = BTN_RIGHT;
+	} else {
+		sym = xkb_keysym_from_name(key, XKB_KEYSYM_NO_FLAGS);
+		if (sym != XKB_KEY_NoSymbol) {
+			is_button = 0;
+		} else if (is_all_digits(key)) {
+			int n = parse_int(key, -1, 1, 0x2ff);
+			if (n < 0) {
+				wlr_log(WLR_ERROR, "bind: bad button '%s'", key);
+				return;
+			}
+			is_button = 1;
+			button = (uint32_t)n;
+		} else {
+			wlr_log(WLR_ERROR, "bind: unknown key '%s'", key);
+			return;
+		}
+	}
+
+	tok = strtok_r(NULL, " \t", &save);
+	if (!tok) {
+		wlr_log(WLR_ERROR, "bind: missing action");
+		return;
+	}
+
+	if (!strcmp(tok, "spawn")) {
+		action = ACT_SPAWN;
+	} else if (!strcmp(tok, "kill")) {
+		action = ACT_KILL;
+	} else if (!strcmp(tok, "quit")) {
+		action = ACT_QUIT;
+	} else if (!strcmp(tok, "move")) {
+		action = ACT_MOVE;
+	} else if (!strcmp(tok, "resize")) {
+		action = ACT_RESIZE;
+	} else {
+		wlr_log(WLR_ERROR, "bind: unknown action '%s'", tok);
+		return;
+	}
+
+	if (action == ACT_SPAWN) {
+		const char *rest = save;
+		while (rest && (*rest == ' ' || *rest == '\t'))
+			rest++;
+		if (!rest || !*rest) {
+			wlr_log(WLR_ERROR, "bind: spawn requires command");
+			return;
+		}
+		arg = rest;
+	}
+
+	bind_add(mods, is_button, button, sym, action, arg);
+}
+
+static void apply_kv(const char *k, const char *v) {
+	if (!strcmp(k, "def_w"))              cfg.def_w        = parse_int(v, cfg.def_w, 100, 10000);
+	else if (!strcmp(k, "def_h"))         cfg.def_h        = parse_int(v, cfg.def_h, 80, 10000);
+	else if (!strcmp(k, "min_w"))         cfg.min_w        = parse_int(v, cfg.min_w, 1, 10000);
+	else if (!strcmp(k, "min_h"))         cfg.min_h        = parse_int(v, cfg.min_h, 1, 10000);
+	else if (!strcmp(k, "repeat_rate"))   cfg.repeat_rate  = parse_int(v, cfg.repeat_rate, 0, 1000);
+	else if (!strcmp(k, "repeat_delay"))  cfg.repeat_delay = parse_int(v, cfg.repeat_delay, 0, 10000);
+	else if (!strcmp(k, "cursor_size"))   cfg.cursor_size  = parse_int(v, cfg.cursor_size, 1, 512);
+	else if (!strcmp(k, "cursor_theme"))  cfg.cursor_theme = strdup(v);
+	else if (!strcmp(k, "wallpaper"))     cfg.wallpaper    = strdup(v);
+	else if (!strcmp(k, "xkb_rules"))     cfg.xkb_rules    = strdup(v);
+	else if (!strcmp(k, "xkb_model"))     cfg.xkb_model    = strdup(v);
+	else if (!strcmp(k, "xkb_layout"))    cfg.xkb_layout   = strdup(v);
+	else if (!strcmp(k, "xkb_variant"))   cfg.xkb_variant  = strdup(v);
+	else if (!strcmp(k, "xkb_options
