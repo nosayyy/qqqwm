@@ -170,3 +170,65 @@ void xdg_new_toplevel(struct wl_listener *l, void *data) {
 	c->destroy.notify = xdg_destroy;
 	wl_signal_add(&tl->base->events.destroy, &c->destroy);
 }
+
+struct popup {
+	struct wlr_xdg_popup *popup;
+	struct wl_listener unconstrain;
+	struct wl_listener destroy;
+};
+
+static void popup_unconstrain(struct wl_listener *l, void *data) {
+	struct popup *p = wl_container_of(l, p, unconstrain);
+	(void)data;
+	wlr_xdg_popup_unconstrain_from_box(p->popup, &mon_box);
+}
+
+static void popup_destroy(struct wl_listener *l, void *data) {
+	struct popup *p = wl_container_of(l, p, destroy);
+	(void)data;
+	wl_list_remove(&p->unconstrain.link);
+	wl_list_remove(&p->destroy.link);
+	free(p);
+}
+
+void xdg_new_popup(struct wl_listener *l, void *data) {
+	struct wlr_xdg_popup *popup = data;
+	struct wlr_xdg_surface *parent;
+	struct wlr_scene_tree *parent_tree = NULL;
+	struct wlr_scene_tree *popup_tree;
+	struct client *c = NULL;
+	struct popup *p;
+	(void)l;
+
+	parent = wlr_xdg_surface_try_from_wlr_surface(popup->parent);
+	if (!parent)
+		return;
+
+	if (parent->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL) {
+		c = parent->data;
+		if (!c || !c->scene)
+			return;
+		parent_tree = c->scene;
+	} else if (parent->role == WLR_XDG_SURFACE_ROLE_POPUP) {
+		c = parent->data;
+		parent_tree = parent->surface->data;
+		if (!parent_tree)
+			return;
+	} else {
+		return;
+	}
+
+	popup_tree = wlr_scene_xdg_surface_create(parent_tree, popup->base);
+	if (!popup_tree)
+		return;
+
+	popup->base->surface->data = popup_tree;
+	popup->base->data = c;
+
+	p = ecalloc(1, sizeof(*p));
+	p->popup = popup;
+	p->unconstrain.notify = popup_unconstrain;
+	wl_signal_add(&popup->events.unconstrain, &p->unconstrain);
+	p->destroy.notify = popup_destroy;
+	wl_signal_add(&popup->events.destroy, &p->destroy);
+}
