@@ -23,6 +23,7 @@ static struct wlr_backend *backend;
 static struct wl_listener l_new_output              = {.notify = output_new};
 static struct wl_listener l_new_input               = {.notify = input_new};
 static struct wl_listener l_new_toplevel            = {.notify = xdg_new_toplevel};
+static struct wl_listener l_new_popup               = {.notify = xdg_new_popup};
 static struct wl_listener l_cursor_motion           = {.notify = pointer_motion_relative};
 static struct wl_listener l_cursor_motion_abs       = {.notify = pointer_motion_absolute};
 static struct wl_listener l_cursor_button           = {.notify = pointer_button};
@@ -95,9 +96,11 @@ int main(void) {
 	if (!xdg_shell)
 		die("wlr_xdg_shell_create failed");
 	wl_signal_add(&xdg_shell->events.new_toplevel, &l_new_toplevel);
-
+	wl_signal_add(&xdg_shell->events.new_popup, &l_new_popup);
+	
 	cursor = wlr_cursor_create();
 	wlr_cursor_attach_output_layout(cursor, layout);
+	
 	cursor_mgr = wlr_xcursor_manager_create(cfg.cursor_theme, cfg.cursor_size);
 	if (!cursor_mgr)
 		die("wlr_xcursor_manager_create failed");
