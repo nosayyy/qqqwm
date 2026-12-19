@@ -17,15 +17,15 @@
 
 QQQWM is a lightweight floating/tiling-adjacent Wayland compositor written in C.
 It creates one centered default-sized window for each XDG top-level surface,
-provides focus follows mouse, and supports moving and resizing windows with
-the mouse.
+provides click-to-focus, and supports moving and resizing windows with the
+mouse.
 
 The project uses [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots),
 XDG Shell, and XKB.
 
 ## Features
 
-- Focus follows mouse
+- Click-to-focus windows
 - Configurable keyboard and mouse bindings
 - Multiple XKB keyboard layouts
 - Farbfeld wallpaper support

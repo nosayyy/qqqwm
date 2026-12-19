@@ -239,8 +239,6 @@ static void hover_update(uint32_t time) {
 		wlr_cursor_set_xcursor(cursor, cursor_mgr, "default");
 		return;
 	}
-	if (c && c != focused)
-		focus(c, false);
 
 	wlr_seat_pointer_notify_enter(seat, surf, sx, sy);
 	if (time)
@@ -274,11 +272,11 @@ static bool handle_press(struct wlr_pointer_button_event *ev) {
 	uint32_t mods = kb ? CLEANMASK(wlr_keyboard_get_modifiers(kb)) : 0;
 	struct bind *b = bind_find_button(mods, ev->button);
 
-	if (!b)
-		return false;
-
 	if (c)
 		focus(c, true);
+
+	if (!b)
+		return false;
 
 	if ((b->action == ACT_MOVE || b->action == ACT_RESIZE) && !c)
 		return false;

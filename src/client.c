@@ -36,7 +36,8 @@ struct client *client_at(double lx, double ly, struct wlr_surface **psurf,
 
 	root = wlr_surface_get_root_surface(ss->surface);
 	xdg = wlr_xdg_surface_try_from_wlr_surface(root);
-	if (!xdg || xdg->role != WLR_XDG_SURFACE_ROLE_TOPLEVEL)
+	if (!xdg || (xdg->role != WLR_XDG_SURFACE_ROLE_TOPLEVEL &&
+			xdg->role != WLR_XDG_SURFACE_ROLE_POPUP))
 		return NULL;
 
 	*psurf = ss->surface;
@@ -49,8 +50,15 @@ void focus(struct client *c, int lift) {
 	struct wlr_keyboard *kb;
 
 	if (c == focused) {
-		if (c && lift)
+		if (!c) {
+			wlr_seat_keyboard_notify_clear_focus(seat);
+			return;
+		}
+		if (lift) {
 			wlr_scene_node_raise_to_top(&c->scene->node);
+			wl_list_remove(&c->link);
+			wl_list_insert(&clients, &c->link);
+		}
 		return;
 	}
 
@@ -79,12 +87,11 @@ void focus(struct client *c, int lift) {
 
 static void xdg_unmap(struct wl_listener *l, void *data) {
 	struct client *c = wl_container_of(l, c, unmap);
+	bool was_focused = focused == c;
 	(void)data;
 
 	if (grab == c)
 		cancel_grab();
-	if (focused == c)
-		focused = NULL;
 	if (c->scene) {
 		wlr_scene_node_destroy(&c->scene->node);
 		c->scene = NULL;
@@ -93,7 +100,8 @@ static void xdg_unmap(struct wl_listener *l, void *data) {
 		wl_list_remove(&c->link);
 		c->mapped = 0;
 	}
-	focus(top_client(), 1);
+	if (was_focused)
+		focus(top_client(), 1);
 }
 
 static void xdg_destroy(struct wl_listener *l, void *data) {
